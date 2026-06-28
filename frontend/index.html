@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>文档解析模块 · 人工审核 (MVP)</title>
+  <link rel="stylesheet" href="/static/style.css?v=10" />
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+</head>
+<body>
+  <header>
+    <h1>文档解析模块 · 人工审核</h1>
+    <span class="hint">PDF / 图片 / Word / Excel · 多文件上传 · <span id="workerHint">解析并行</span></span>
+    <span class="spacer"></span>
+    <span id="conn" class="conn">连通性检测中…</span>
+  </header>
+
+  <div class="layout">
+    <div>
+      <div class="panel" style="margin-bottom:16px;">
+        <h2>上传文件</h2>
+        <div class="body">
+          <div id="drop" class="drop">
+            拖拽<b>多个</b>文件到此，或<b>点击选择</b><br />
+            <span class="hint">PDF / jpg / png / webp / docx / doc / xlsx / xls</span>
+          </div>
+          <input id="file" type="file" multiple
+            accept=".pdf,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.docx,.doc,.xlsx,.xls" hidden />
+          <div id="uploadStatus" class="upload-status hint" hidden></div>
+        </div>
+      </div>
+      <div class="panel">
+        <h2>文档列表 <span id="refresh" class="hint" style="cursor:pointer;float:right;">↻ 刷新</span></h2>
+        <div class="list-toolbar">
+          <input type="search" id="listSearch" class="list-search" placeholder="搜索文件名、ID…" />
+          <div class="filter-row">
+            <span class="filter-label">格式</span>
+            <div class="filter-group" id="filterFormat">
+              <button type="button" class="chip active" data-v="all">全部</button>
+              <button type="button" class="chip" data-v="pdf">PDF</button>
+              <button type="button" class="chip" data-v="image">图片</button>
+              <button type="button" class="chip" data-v="word">Word</button>
+              <button type="button" class="chip" data-v="excel">Excel</button>
+            </div>
+          </div>
+          <div class="filter-row">
+            <span class="filter-label">状态</span>
+            <div class="filter-group" id="filterStatus">
+              <button type="button" class="chip active" data-v="all">全部</button>
+              <button type="button" class="chip" data-v="uploaded">待解析</button>
+              <button type="button" class="chip" data-v="review_pending">待审核</button>
+              <button type="button" class="chip" data-v="reviewed">已审核</button>
+              <button type="button" class="chip" data-v="failed">失败</button>
+              <button type="button" class="chip" data-v="busy">处理中</button>
+            </div>
+          </div>
+          <div class="filter-row">
+            <span class="filter-label">问题</span>
+            <div class="filter-group" id="filterSeverity">
+              <button type="button" class="chip active" data-v="all">全部</button>
+              <button type="button" class="chip" data-v="none">无/未解析</button>
+              <button type="button" class="chip" data-v="low">轻度</button>
+              <button type="button" class="chip" data-v="high">重度</button>
+            </div>
+          </div>
+          <div class="sort-row">
+            <label class="hint" for="listSort">排序</label>
+            <select id="listSort" class="list-sort">
+              <option value="time_desc">时间 · 新→旧</option>
+              <option value="time_asc">时间 · 旧→新</option>
+              <option value="issues_desc">疑问 · 多→少</option>
+              <option value="issues_asc">疑问 · 少→多</option>
+              <option value="name_asc">文件名 A→Z</option>
+              <option value="name_desc">文件名 Z→A</option>
+              <option value="tables_desc">表格数 · 多→少</option>
+              <option value="tables_asc">表格数 · 少→多</option>
+            </select>
+            <span id="listCountHint" class="hint"></span>
+          </div>
+        </div>
+        <div id="selectBar" class="batch-bar" hidden>
+          <label class="hint sel-all"><input type="checkbox" id="selectAll" /> 全选</label>
+          <span class="hint">已选 <b id="selectedCount">0</b></span>
+          <span class="spacer"></span>
+          <button class="btn" id="btnDelParse" title="保留原件，清除 UDM/预览/导出等，重置为待解析">删除解析数据</button>
+          <button class="btn danger" id="btnDelFull" title="删除原件及全部记录">删除文件</button>
+        </div>
+        <div id="batchBar" class="batch-bar" hidden>
+          <span class="hint">待解析 <b id="pendingCount">0</b> 个</span>
+          <span class="spacer"></span>
+          <label class="hint"><input type="checkbox" id="batchDeseal" checked /> 去印章</label>
+          <button class="btn primary" id="btnParseAll">全部入队解析</button>
+        </div>
+        <div class="body list-body">
+          <ul id="doclist" class="doclist"></ul>
+          <div id="listempty" class="empty">暂无文档</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>预览与审核</h2>
+      <div class="body" id="detail">
+        <div class="empty">从左侧选择一个文档查看解析结果并审核</div>
+      </div>
+    </div>
+  </div>
+
+  <div id="sourceOverlay" class="source-overlay" hidden>
+    <div class="source-window" role="dialog" aria-modal="true">
+      <div class="source-titlebar">
+        <span id="sourceTitle">源文件预览</span>
+        <button type="button" class="source-close" id="sourceClose" title="关闭">×</button>
+      </div>
+      <div class="source-hint">滚轮缩放 · 按住拖拽 · 双击重置 · Esc 关闭</div>
+      <div class="source-viewport" id="sourceViewport">
+        <div class="source-content" id="sourceContent"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js?v=10"></script>
+</body>
+</html>
