@@ -1,9 +1,18 @@
 "use strict";
 
 const $ = (sel) => document.querySelector(sel);
+let apiToken = localStorage.getItem("docpars_api_token") || "";
 const api = {
-  async json(url, opts) {
-    const r = await fetch(url, opts);
+  headers() {
+    const h = {};
+    if (apiToken) h["X-DocPars-Token"] = apiToken;
+    return h;
+  },
+  async json(url, opts = {}) {
+    const r = await fetch(url, {
+      ...opts,
+      headers: { ...this.headers(), ...(opts.headers || {}) },
+    });
     if (!r.ok) throw new Error((await r.text()) || r.statusText);
     return r.json();
   },
@@ -81,23 +90,47 @@ function renderMarkdown(md) {
   if (!md) return '<div class="empty">无 Markdown 内容</div>';
   if (window.marked) {
     try {
-      return `<div class="md">${window.marked.parse(md)}</div>`;
+      const raw = window.marked.parse(md);
+      const safe = window.DOMPurify ? window.DOMPurify.sanitize(raw) : raw;
+      return `<div class="md">${safe}</div>`;
     } catch (e) {}
   }
   const esc = md.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
   return `<pre class="md">${esc}</pre>`;
 }
 
+function sanitizeHtml(html) {
+  if (!html) return "";
+  return window.DOMPurify ? window.DOMPurify.sanitize(html) : escapeHtml(html);
+}
+
+function storageUrl(rel) {
+  if (!rel) return "";
+  const p = String(rel).replace(/\\/g, "/");
+  let url;
+  if (p.startsWith("previews/")) url = `/storage/previews/${p.slice("previews/".length)}`;
+  else if (p.startsWith("processed/")) url = `/storage/processed/${p.slice("processed/".length)}`;
+  else url = `/api/assets/${p}`;
+  return apiUrl(url);
+}
+
 async function checkConn() {
   const el = $("#conn");
   try {
     const cfg = await fetch("/api/config").then((x) => x.json()).catch(() => ({}));
+    if (cfg.auth_required && !apiToken) {
+      const t = prompt("已启用 API Token，请输入 X-DocPars-Token：");
+      if (t) {
+        apiToken = t.trim();
+        localStorage.setItem("docpars_api_token", apiToken);
+      }
+    }
     if (cfg.parse_workers) {
       parseWorkers = cfg.parse_workers;
       const wh = $("#workerHint");
       if (wh) wh.textContent = `${parseWorkers} 路并行解析`;
     }
-    const r = await fetch("/api/connectivity").then((x) => x.json());
+    const r = await fetch("/api/connectivity", { headers: api.headers() }).then((x) => x.json());
     if (r.ok) {
       el.textContent = "MinerU 已连接";
       el.className = "conn ok";
@@ -151,6 +184,12 @@ function docSeverity(d) {
   if (n === 0 && !flags.length) return "none";
   if (n > 3 || heavy) return "high";
   return "low";
+}
+
+function isDocBusy(d) {
+  if (d && d.busy != null) return !!d.busy;
+  const st = d?.status || "uploaded";
+  return st === "parsing" || st === "queued" || st === "reviewing";
 }
 
 function isBusyStatus(st) {
@@ -232,7 +271,7 @@ function renderDocList() {
     .map((d) => {
       const st = d.status || "uploaded";
       const sel = selectedIds.has(d.doc_id);
-      const busy = isBusyStatus(st);
+      const busy = isDocBusy(d);
       const sev = docSeverity(d);
       const sevTag =
         sev === "high"
@@ -271,7 +310,7 @@ function updateSelectBar() {
   const cnt = $("#selectedCount");
   const selectAll = $("#selectAll");
   if (!bar) return;
-  const selectable = getVisibleDocs().filter((d) => !isBusyStatus(d.status || "uploaded"));
+  const selectable = getVisibleDocs().filter((d) => !isDocBusy(d));
   bar.hidden = !lastDocs.length;
   if (cnt) cnt.textContent = String(selectedIds.size);
   if (selectAll) {
@@ -300,7 +339,7 @@ function toggleSelect(id, on) {
 }
 
 function toggleSelectAll(on) {
-  const selectable = getVisibleDocs().filter((d) => !isBusyStatus(d.status || "uploaded"));
+  const selectable = getVisibleDocs().filter((d) => !isDocBusy(d));
   if (on) selectable.forEach((d) => selectedIds.add(d.doc_id));
   else selectable.forEach((d) => selectedIds.delete(d.doc_id));
   renderDocList();
@@ -330,26 +369,52 @@ async function selectDoc(id, silent) {
   renderDetail(data);
 }
 
-function uploadStorageUrl(rec) {
-  const ext = fileExt(rec.name || "");
-  if (!ext || !rec.doc_id) return null;
-  return `/storage/uploads/${rec.doc_id}${ext}`;
+function apiUrl(path) {
+  if (!apiToken) return path;
+  const sep = path.includes("?") ? "&" : "?";
+  return `${path}${sep}token=${encodeURIComponent(apiToken)}`;
 }
 
-function previewUploadedSource(rec) {
+function uploadStorageUrl(rec) {
+  if (!rec.doc_id) return null;
+  return apiUrl(`/api/docs/${rec.doc_id}/original`);
+}
+
+function previewPageImgs(rels) {
+  if (!rels || !rels.length) return null;
+  return rels
+    .map((r) => `<img src="${storageUrl(r)}" loading="lazy" draggable="false" />`)
+    .join("");
+}
+
+function previewUploadedSource(rec, previewPages, previewHtml) {
+  const pagesHtml = previewPageImgs(previewPages);
+  if (pagesHtml) return pagesHtml;
+  if (previewHtml) {
+    return `<div class="md preview-html">${previewHtml}</div>`;
+  }
   const url = uploadStorageUrl(rec);
   if (!url) return '<div class="empty">无法定位原件路径</div>';
   const cat = docFormatCategory(rec);
   const name = escapeHtml(rec.name || "原件");
   if (cat === "pdf") {
-    return `<iframe class="src-pdf" src="${url}#toolbar=0&navpanes=0" title="${name}"></iframe>`;
+    return `<div class="empty office-src">
+      <p>PDF 预览图生成失败，请下载原件查看。</p>
+      <a class="btn" href="${apiUrl(`/api/docs/${rec.doc_id}/original?download=true`)}" download="${name}">下载原件</a>
+    </div>`;
   }
   if (cat === "image") {
     return `<img src="${url}" alt="${name}" draggable="false" />`;
   }
+  if (cat === "word" || cat === "excel") {
+    return `<div class="empty office-src">
+      <p>Office 结构预览生成中或失败（.doc/.xls 旧格式请下载原件）。</p>
+      <a class="btn" href="${apiUrl(`/api/docs/${rec.doc_id}/original?download=true`)}" download="${name}">下载原件</a>
+    </div>`;
+  }
   return `<div class="empty office-src">
-    <p>Word / Excel 原件无法在浏览器内直接预览。</p>
-    <a class="btn" href="${url}" download="${name}">下载查看原件</a>
+    <p>该格式无法在浏览器内直接预览。</p>
+    <a class="btn" href="${apiUrl(`/api/docs/${rec.doc_id}/original?download=true`)}" download="${name}">下载查看原件</a>
   </div>`;
 }
 
@@ -360,7 +425,7 @@ function bindUploadedPreview(rec) {
 function previewImgs(udm, key) {
   const rels = (udm && udm.meta && udm.meta[key]) || [];
   if (rels.length) {
-    return rels.map((r) => `<img src="/storage/${r}" loading="lazy" draggable="false" />`).join("");
+    return rels.map((r) => `<img src="${storageUrl(r)}" loading="lazy" draggable="false" />`).join("");
   }
   if (key === "preview_pages" && udm && udm.meta && udm.meta.source_html) {
     return `<div class="md preview-html">${udm.meta.source_html}</div>`;
@@ -560,8 +625,8 @@ function collectAiBlocks(udm) {
 function renderAiPanel(blocks) {
   const items = blocks.map((b) => {
     const isTable = b.type === "table";
-    const orig = isTable ? (b.origHtml || "") : escapeHtml(b.origText);
-    const cur = isTable ? (b.curHtml || "") : escapeHtml(b.curText);
+    const orig = isTable ? sanitizeHtml(b.origHtml || "") : escapeHtml(b.origText);
+    const cur = isTable ? sanitizeHtml(b.curHtml || "") : escapeHtml(b.curText);
     return `<div class="aiitem">
       <div class="aihead">
         <span class="flag warn">AI 建议 · ${b.engine}</span>
@@ -589,7 +654,10 @@ function renderDetail(data) {
   const detail = $("#detail");
 
   if (st === "uploaded") {
-    const srcHtml = previewUploadedSource(rec);
+    const previewPages = data.preview_pages;
+    const previewHtml = data.preview_html;
+    const pageCount = previewPages && previewPages.length ? previewPages.length : 0;
+    const srcHtml = previewUploadedSource(rec, previewPages, previewHtml);
     detail.innerHTML = `
       <div class="toolbar">
         <b>${escapeHtml(rec.name)}</b>
@@ -601,7 +669,7 @@ function renderDetail(data) {
       <div class="upload-preview-wrap">
         <div class="col upload-preview">
           <div class="head">
-            <span>原件预览 <span class="hint">（滚轮缩放 · 拖拽 · 双击重置）</span></span>
+            <span>原件预览 <span class="hint">（滚轮缩放 · 拖拽 · 双击重置${pageCount ? ` · 共 ${pageCount} 页` : ""}）</span></span>
           </div>
           <div class="pan-viewport" id="uploadPreviewPane">${srcHtml}</div>
         </div>
@@ -618,19 +686,25 @@ function renderDetail(data) {
     return;
   }
 
-  if (st === "parsing" || st === "queued") {
-    detail.innerHTML = `<div class="toolbar"><b>${rec.name}</b>
-      <span class="badge ${st}">${STATUS_LABEL[st]}</span></div>
-      <div class="empty">${st === "queued" ? "已排队，等待 worker 处理…" : `正在解析（最多 ${parseWorkers} 路并行）…`}页面会自动刷新。</div>`;
+  if (st === "parsing" || st === "queued" || (st === "reviewing" && rec.busy)) {
+    const msg =
+      st === "queued"
+        ? "已排队，等待 worker 处理…"
+        : st === "reviewing"
+          ? "正在运行修复脚本…"
+          : `正在解析（最多 ${parseWorkers} 路并行）…`;
+    detail.innerHTML = `<div class="toolbar"><b>${escapeHtml(rec.name)}</b>
+      <span class="badge ${st}">${STATUS_LABEL[st] || st}</span></div>
+      <div class="empty">${msg}页面会自动刷新。</div>`;
     return;
   }
 
   if (st === "failed") {
-    detail.innerHTML = `<div class="toolbar"><b>${rec.name}</b>
+    detail.innerHTML = `<div class="toolbar"><b>${escapeHtml(rec.name)}</b>
       <span class="badge failed">失败</span>
       <span class="spacer"></span>
       <button class="btn" id="btnReParse">重试</button></div>
-      <pre class="md">${(rec.error || "未知错误")}</pre>`;
+      <pre class="md">${escapeHtml(rec.error || "未知错误")}</pre>`;
     $("#btnReParse").addEventListener("click", () => doParse(rec.doc_id));
     return;
   }
@@ -641,7 +715,7 @@ function renderDetail(data) {
     ? '<div class="note">⚠ 已执行去印章，被遮挡笔画为推测填充，请务必人工核对。</div>'
     : "";
   const flagHtml = flags.length
-    ? `<div class="flags">${flags.map((f) => `<span class="flag ${f.includes("seal") ? "warn" : ""}">${f}</span>`).join("")}</div>`
+    ? `<div class="flags">${flags.map((f) => `<span class="flag ${f.includes("seal") ? "warn" : ""}">${escapeHtml(f)}</span>`).join("")}</div>`
     : '<span class="hint">无质检告警</span>';
 
   const hasDeseal = udm && udm.meta && (udm.meta.deseal_pages || []).length;
@@ -651,13 +725,19 @@ function renderDetail(data) {
   const aiBlocks = collectAiBlocks(udm);
   const aiPanel = aiBlocks.length ? renderAiPanel(aiBlocks) : "";
 
+  const canReject = !rec.busy && st !== "uploaded";
+  const rejectBtnHtml = canReject
+    ? '<button class="btn danger" id="btnReject" title="清除解析/修复结果，重置为待解析">驳回（重置待解析）</button>'
+    : "";
+
   detail.innerHTML = `
     <div class="toolbar">
       <b>${rec.name}</b>
-      <span class="badge ${st}">${STATUS_LABEL[st]}</span>
+      <span class="badge ${st}">${STATUS_LABEL[st] || st}</span>
       ${flagHtml}
       <span class="spacer"></span>
-      <button class="btn" id="btnRepair">运行修复 (S2–S7)</button>
+      ${rejectBtnHtml}
+      <button class="btn" id="btnRepair">运行修复 (S11/S2–S7)</button>
       <button class="btn" id="btnAIRepair" title="qwen3-vl-plus 视觉重读表格 + deepseek 修乱码，按量计费">AI 修复 (S9/S10)</button>
       <button class="btn" id="btnFull">新标签页全屏</button>
       <button class="btn" id="btnExport">导出 MD/JSON</button>
@@ -700,10 +780,24 @@ function renderDetail(data) {
   const reviewBtn = $("#btnReview");
   if (reviewBtn)
     reviewBtn.addEventListener("click", async () => {
-      await api.json(`/api/docs/${rec.doc_id}/review`, { method: "POST" });
+      try {
+        await api.json(`/api/docs/${rec.doc_id}/review`, { method: "POST" });
+      } catch (e) {
+        const msg = String(e.message || e);
+        if (msg.includes("422") || msg.includes("校验")) {
+          if (!confirm("校验未通过，仍要强制确认已审核？（等同 export 的 force）")) return;
+          await api.json(`/api/docs/${rec.doc_id}/review?force=true`, { method: "POST" });
+        } else {
+          alert(msg);
+          return;
+        }
+      }
       await loadList();
       await selectDoc(rec.doc_id);
     });
+  const rejectBtn = $("#btnReject");
+  if (rejectBtn)
+    rejectBtn.addEventListener("click", () => doReject(rec.doc_id));
   const toggle = $("#toggleDeseal");
   if (toggle)
     toggle.addEventListener("change", () => {
@@ -728,18 +822,36 @@ function renderDetail(data) {
     });
   async function runRepair(btn, label, body) {
     btn.disabled = true;
+    const prev = btn.textContent;
     btn.textContent = label;
-    await api.json(`/api/docs/${rec.doc_id}/repair`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
+    let jobId = null;
+    try {
+      const res = await api.json(`/api/docs/${rec.doc_id}/repair`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      jobId = res.job_id;
+    } catch (e) {
+      btn.disabled = false;
+      btn.textContent = prev;
+      alert(String(e.message || e));
+      return;
+    }
     const poll = setInterval(async () => {
-      const d = await api.json(`/api/docs/${rec.doc_id}`);
-      if (d.record.repaired || d.record.status === "reviewing" || d.record.status === "failed") {
+      try {
+        const j = await api.json(`/api/jobs/${jobId}`);
+        if (j.status === "done" || j.status === "failed") {
+          clearInterval(poll);
+          btn.disabled = false;
+          btn.textContent = prev;
+          await loadList();
+          await selectDoc(rec.doc_id);
+        }
+      } catch (_) {
         clearInterval(poll);
-        await loadList();
-        await selectDoc(rec.doc_id);
+        btn.disabled = false;
+        btn.textContent = prev;
       }
     }, 1500);
   }
@@ -753,7 +865,7 @@ function renderDetail(data) {
     aiBtn.addEventListener("click", () => {
       if (!confirm("AI 修复将调用 qwen3-vl-plus / deepseek-v4-pro（按 token 计费），仅处理质检标记的可疑块。继续？"))
         return;
-      runRepair(aiBtn, "AI 修复中…", { scripts: ["s10", "s9"] });
+      runRepair(aiBtn, "AI 修复中…", { scripts: ["s10", "s9"], confirm_ai: true });
     });
 
   detail.querySelectorAll(".ai-accept").forEach((btn) =>
@@ -770,6 +882,18 @@ async function resolveBlock(docId, blockId, action) {
   });
   await loadList();
   await selectDoc(docId);
+}
+
+async function doReject(docId) {
+  if (!confirm("确定驳回？将清除解析/修复结果并重置为「待解析」（保留原件）。")) return;
+  try {
+    await api.json(`/api/docs/${docId}/reject`, { method: "POST" });
+    selectedIds.delete(docId);
+    await loadList();
+    await selectDoc(docId);
+  } catch (e) {
+    alert(String(e.message || e));
+  }
 }
 
 async function doDelete(mode) {

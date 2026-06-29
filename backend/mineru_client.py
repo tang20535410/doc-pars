@@ -117,6 +117,15 @@ def poll_batch(batch_id: str, *, timeout: int = 600, interval: int = 4) -> Parse
     raise MineruError(f"轮询超时（{timeout}s），batch_id={batch_id}，最后状态={last.state}")
 
 
+def _safe_zip_extract(zf: zipfile.ZipFile, dest_dir: Path) -> None:
+    root = dest_dir.resolve()
+    for member in zf.namelist():
+        target = (root / member).resolve()
+        if not str(target).startswith(str(root)):
+            raise MineruError(f"zip 路径非法: {member}")
+    zf.extractall(dest_dir)
+
+
 def download_and_extract(
     zip_url: str, dest_dir: Path, *, retries: int = 5, backoff: float = 2.0
 ) -> Path:
@@ -144,7 +153,7 @@ def download_and_extract(
                         buf.write(chunk)
             buf.seek(0)
             with zipfile.ZipFile(buf) as zf:
-                zf.extractall(dest_dir)
+                _safe_zip_extract(zf, dest_dir)
             return dest_dir
         except (requests.exceptions.RequestException, zipfile.BadZipFile) as err:
             last_err = err
@@ -173,7 +182,10 @@ def parse_file(
     return result
 
 
-def check_connectivity() -> str:
-    """轻量连通性/鉴权检查：申请一次上传链接（不实际上传）。"""
+def check_connectivity(*, live: bool = False) -> str:
+    """鉴权检查。live=False 时仅验证本地 Token 配置，不调用 MinerU API。"""
+    mineru_token()
+    if not live:
+        return "config-ok"
     batch_id, _ = request_upload("connectivity_check.pdf", "conn-check")
     return batch_id

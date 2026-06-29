@@ -23,6 +23,9 @@ Pillow>=10.0.0
 # 文本质量检测（S8）
 charset-normalizer>=3.4.0
 
+# 测试
+pytest>=8.0.0
+
 # Word/Excel 解析通道
 python-docx>=1.1.0       # Word .docx 混合解析
 openpyxl>=3.1.0          # Excel .xlsx 原生解析

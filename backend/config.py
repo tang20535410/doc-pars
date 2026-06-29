@@ -83,6 +83,34 @@ def dashscope_cfg() -> dict[str, str]:
     }
 
 
+def api_token() -> str:
+    """可选 Web API 鉴权 Token；未配置则仅依赖 localhost 绑定。"""
+    return (
+        os.environ.get("DOCPARS_API_TOKEN")
+        or _raw_settings().get("api_token")
+        or ""
+    ).strip()
+
+
+def max_upload_bytes() -> int:
+    """单文件上传上限（默认 200MB，对齐 MinerU 限制）。"""
+    raw = os.environ.get("DOCPARS_MAX_UPLOAD_MB") or _raw_settings().get("max_upload_mb")
+    try:
+        mb = int(raw) if raw is not None else 200
+    except (TypeError, ValueError):
+        mb = 200
+    return max(1, mb) * 1024 * 1024
+
+
+def max_batch_upload_count() -> int:
+    raw = os.environ.get("DOCPARS_MAX_BATCH_UPLOAD") or _raw_settings().get("max_batch_upload")
+    try:
+        n = int(raw) if raw is not None else 50
+    except (TypeError, ValueError):
+        n = 50
+    return max(1, min(n, 200))
+
+
 def parse_workers() -> int:
     """解析 worker 并行数（Web 任务队列 / CLI 批处理默认值）。"""
     raw = os.environ.get("DOCPARS_PARSE_WORKERS") or _raw_settings().get("parse_workers")

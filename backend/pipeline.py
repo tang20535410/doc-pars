@@ -19,6 +19,7 @@ from config import ensure_storage
 from mineru_client import parse_file
 from quality import check as quality_check
 from udm import UDM, build_udm_from_mineru
+from udm_stats import record_fields_from_udm
 
 # 引入 scripts 目录下的 S1
 _SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
@@ -67,6 +68,53 @@ def render_previews(src: Path, out_dir: Path, *, dpi: int = 130) -> list[str]:
         shutil.copyfile(src, dest)
         rels.append(str(dest.relative_to(root)).replace("\\", "/"))
     return rels
+
+
+def ensure_previews(doc_id: str) -> list[str]:
+    """为已上传 PDF/图片生成或复用逐页预览图（待解析态原件预览用）。"""
+    paths = ensure_storage()
+    record = storage.get(doc_id)
+    if not record:
+        return []
+    src = Path(record.get("source_path", ""))
+    if not src.is_file():
+        return []
+    if source_type_of(src) not in ("pdf", "image"):
+        return []
+    out_dir = paths["previews"] / doc_id
+    root = paths["root"]
+    if out_dir.is_dir():
+        pages = sorted(out_dir.glob("page_*.png"))
+        if pages:
+            return [str(p.relative_to(root)).replace("\\", "/") for p in pages]
+    return render_previews(src, out_dir)
+
+
+def ensure_office_preview_html(doc_id: str) -> str | None:
+    """为待解析 .docx/.xlsx 生成结构预览 HTML（浏览器内可读，不含 MinerU OCR）。"""
+    paths = ensure_storage()
+    record = storage.get(doc_id)
+    if not record:
+        return None
+    src = Path(record.get("source_path", ""))
+    if not src.is_file():
+        return None
+    ext = src.suffix.lower()
+    if ext not in (".docx", ".xlsx"):
+        return None
+    cache = paths["previews"] / doc_id / "source_preview.html"
+    if cache.is_file():
+        return cache.read_text(encoding="utf-8")
+    import office_parser
+
+    if ext == ".docx":
+        udm = office_parser.parse_docx(src, doc_id=doc_id, deseal=False, ocr_images=False)
+    else:
+        udm = office_parser.parse_xlsx(src, doc_id=doc_id)
+    html = udm.meta.get("source_html") or ""
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text(html, encoding="utf-8")
+    return html
 
 
 def deseal_previews(preview_rels: list[str], out_dir: Path) -> tuple[list[str], float, dict]:
@@ -125,10 +173,8 @@ def _finalize_office(doc_id: str, udm: UDM, paths) -> UDM:
     storage.set_status(
         doc_id, "review_pending",
         udm_path=str(udm_path),
-        page_count=len(udm.pages),
-        suspect_blocks=udm.meta.get("suspect_blocks", 0),
         seal_ratio=udm.meta.get("seal_ratio", 0.0),
-        flags=udm.flags,
+        **record_fields_from_udm(udm),
     )
     return udm
 
@@ -148,8 +194,8 @@ def _parse_via_mineru_direct(doc_id: str, src: Path, stype: str, paths) -> UDM:
     udm.save(udm_path)
     storage.set_status(
         doc_id, "review_pending",
-        udm_path=str(udm_path), page_count=len(udm.pages),
-        suspect_blocks=udm.meta.get("suspect_blocks", 0), flags=udm.flags,
+        udm_path=str(udm_path),
+        **record_fields_from_udm(udm),
     )
     return udm
 
@@ -216,9 +262,7 @@ def _parse_pdf_image(doc_id, src, stype, paths, *, deseal, record) -> UDM:
     storage.set_status(
         doc_id, "review_pending",
         udm_path=str(udm_path),
-        page_count=len(udm.pages),
-        suspect_blocks=udm.meta.get("suspect_blocks", 0),
         seal_ratio=seal_ratio,
-        flags=udm.flags,
+        **record_fields_from_udm(udm),
     )
     return udm

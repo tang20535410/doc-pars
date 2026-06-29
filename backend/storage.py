@@ -121,8 +121,8 @@ def list_all() -> list[dict]:
         return [json.loads(r["data"]) for r in rows]
 
 
-def set_status(doc_id: str, status: str, **extra: Any) -> dict:
-    return upsert(doc_id, {"status": status, **extra})
+def set_status(doc_id: str, status: str, *, remove_keys: tuple[str, ...] | None = None, **extra: Any) -> dict:
+    return upsert(doc_id, {"status": status, **extra}, remove_keys=remove_keys)
 
 
 def delete_document_record(doc_id: str) -> bool:
@@ -153,9 +153,29 @@ def create_job(doc_id: str, job_type: str, params: dict | None = None) -> str:
     return job_id
 
 
+_JOB_MUTABLE = frozenset({
+    "status", "error", "started_at", "finished_at", "params",
+})
+
+
+def active_job_for_doc(doc_id: str) -> dict | None:
+    """返回该文档 queued/running 的作业（若有）。"""
+    init_db()
+    with _conn() as c:
+        row = c.execute(
+            "SELECT * FROM jobs WHERE doc_id=? AND status IN ('queued','running') "
+            "ORDER BY created_at DESC LIMIT 1",
+            (doc_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
+
 def update_job(job_id: str, **fields: Any) -> None:
     if not fields:
         return
+    bad = set(fields) - _JOB_MUTABLE
+    if bad:
+        raise ValueError(f"不允许更新的作业字段: {bad}")
     cols = ", ".join(f"{k}=?" for k in fields)
     with _LOCK, _conn() as c:
         c.execute(f"UPDATE jobs SET {cols} WHERE job_id=?", (*fields.values(), job_id))

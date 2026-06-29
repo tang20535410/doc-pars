@@ -20,6 +20,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_ROOT / "scripts"))
 
 from config import ensure_storage  # noqa: E402
+from security import public_storage_url  # noqa: E402
 from udm import UDM, Block, Page  # noqa: E402
 
 IMG_OCR_MIN_BYTES = 8000   # 小于此大小的图片(图标/线条)不送 MinerU
@@ -274,7 +275,7 @@ def _blocks_to_html(blocks: list[Block]) -> str:
             parts.append(b.html)
         elif b.type == "image":
             if b.img_path:
-                parts.append(f'<img src="/storage/{b.img_path}" style="max-width:100%" />')
+                parts.append(f'<img src="{public_storage_url(b.img_path)}" style="max-width:100%" />')
             if b.text.strip():
                 parts.append(f"<pre>{_esc(b.text)}</pre>")
         elif b.text.strip():

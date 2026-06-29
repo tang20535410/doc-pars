@@ -1,5 +1,5 @@
-# 启动文档解析模块 Web 服务（FastAPI + 审核前端，默认 8020）
-# 用法：.\scripts\start-web.ps1 [-Port 8020] [-Host 127.0.0.1]
+# Start doc-pars web service (FastAPI, default port 8020)
+# Usage: .\scripts\start-web.ps1 [-Port 8020] [-ListenHost 127.0.0.1]
 param(
     [int]$Port = 8020,
     [string]$ListenHost = '127.0.0.1'
@@ -11,7 +11,7 @@ $BackendDir = Join-Path $ProjectRoot 'backend'
 $LogDir = Join-Path $ProjectRoot 'storage\logs'
 
 if (-not (Test-Path $BackendDir)) {
-    throw "backend 目录不存在: $BackendDir"
+    throw "backend directory not found: $BackendDir"
 }
 
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
@@ -26,7 +26,7 @@ function Write-Log([string]$Message) {
 $listening = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue |
     Select-Object -First 1
 if ($listening) {
-    Write-Log "端口 $Port 已在监听 (PID $($listening.OwningProcess))，跳过启动"
+    Write-Log "Port $Port already in use (PID $($listening.OwningProcess)); skip start"
     exit 0
 }
 
@@ -39,13 +39,13 @@ if (-not $Python) {
     $Python = (Get-Command python -ErrorAction SilentlyContinue).Source
 }
 if (-not $Python -or -not (Test-Path $Python)) {
-    throw '未找到 python。请安装 Python 3.12 或设置环境变量 DOCPARS_PYTHON'
+    throw 'Python not found. Install Python 3.12 or set DOCPARS_PYTHON'
 }
 
 $env:PYTHONIOENCODING = 'utf-8'
 Set-Location $BackendDir
 
-Write-Log "启动 uvicorn ${ListenHost}:$Port (python=$Python, cwd=$BackendDir)"
+Write-Log "Starting uvicorn on ${ListenHost}:$Port python=$Python cwd=$BackendDir"
 
 $uvicornArgs = @(
     '-m', 'uvicorn', 'app:app',
@@ -53,6 +53,8 @@ $uvicornArgs = @(
     '--port', "$Port"
 )
 
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
 try {
     & $Python @uvicornArgs 2>&1 | ForEach-Object {
         $text = $_.ToString()
@@ -61,7 +63,6 @@ try {
     }
     exit $LASTEXITCODE
 }
-catch {
-    Write-Log "启动失败: $_"
-    exit 1
+finally {
+    $ErrorActionPreference = $prevEap
 }
