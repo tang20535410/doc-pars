@@ -91,7 +91,7 @@ function renderMarkdown(md) {
   if (window.marked) {
     try {
       const raw = window.marked.parse(md);
-      const safe = window.DOMPurify ? window.DOMPurify.sanitize(raw) : raw;
+      const safe = sanitizeHtml(raw);
       return `<div class="md">${safe}</div>`;
     } catch (e) {}
   }
@@ -106,7 +106,7 @@ function sanitizeHtml(html) {
 
 function storageUrl(rel) {
   if (!rel) return "";
-  const p = String(rel).replace(/\\/g, "/");
+  const p = String(rel).replace(/\\/g, "/").split("/").map(encodeURIComponent).join("/");
   let url;
   if (p.startsWith("previews/")) url = `/storage/previews/${p.slice("previews/".length)}`;
   else if (p.startsWith("processed/")) url = `/storage/processed/${p.slice("processed/".length)}`;
@@ -366,7 +366,7 @@ async function selectDoc(id, silent) {
     );
   }
   const data = await api.json(`/api/docs/${id}`);
-  renderDetail(data);
+  if (activeId === id) renderDetail(data);
 }
 
 function apiUrl(path) {
@@ -391,7 +391,7 @@ function previewUploadedSource(rec, previewPages, previewHtml) {
   const pagesHtml = previewPageImgs(previewPages);
   if (pagesHtml) return pagesHtml;
   if (previewHtml) {
-    return `<div class="md preview-html">${previewHtml}</div>`;
+    return `<div class="md preview-html">${sanitizeHtml(previewHtml)}</div>`;
   }
   const url = uploadStorageUrl(rec);
   if (!url) return '<div class="empty">无法定位原件路径</div>';
@@ -428,7 +428,7 @@ function previewImgs(udm, key) {
     return rels.map((r) => `<img src="${storageUrl(r)}" loading="lazy" draggable="false" />`).join("");
   }
   if (key === "preview_pages" && udm && udm.meta && udm.meta.source_html) {
-    return `<div class="md preview-html">${udm.meta.source_html}</div>`;
+    return `<div class="md preview-html">${sanitizeHtml(udm.meta.source_html)}</div>`;
   }
   return '<div class="empty">无源文件预览（Office 文档请下载原件对照）</div>';
 }
@@ -598,7 +598,7 @@ ${renderMarkdown(md)}
 
 function escapeHtml(s) {
   return String(s || "")
-    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
 function collectAiBlocks(udm) {

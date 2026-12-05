@@ -35,15 +35,19 @@ _SYSTEM = (
 def process(udm: UDM, *, thresh: float = 0.25, max_blocks: int = MAX_BLOCKS) -> int:
     """就地修复 UDM 中的乱码文本块，返回修复块数。"""
     fixed = 0
+    attempts = 0
     for page in udm.pages:
         for b in page.blocks:
-            if fixed >= max_blocks:
+            if attempts >= max_blocks:
                 break
             if b.type not in ("paragraph", "heading"):
+                continue
+            if "ai_corrected_needs_review" in b.flags:
                 continue
             text = b.text or ""
             if not text.strip() or garbled_ratio(text) < thresh:
                 continue
+            attempts += 1
             try:
                 out = deepseek_chat(text, system=_SYSTEM).strip()
             except LLMError as err:
@@ -51,7 +55,7 @@ def process(udm: UDM, *, thresh: float = 0.25, max_blocks: int = MAX_BLOCKS) -> 
                 continue
             if not out or out == text:
                 continue
-            b.meta["original_text"] = text
+            b.meta.setdefault("original_text", text)
             b.text = out
             if "ai_corrected_needs_review" not in b.flags:
                 b.flags.append("ai_corrected_needs_review")

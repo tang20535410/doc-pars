@@ -64,8 +64,9 @@ def render_previews(src: Path, out_dir: Path, *, dpi: int = 130) -> list[str]:
                 rels.append(str(dest.relative_to(root)).replace("\\", "/"))
     elif stype == "image":
         dest = out_dir / "page_1.png"
-        import shutil
-        shutil.copyfile(src, dest)
+        from PIL import Image
+        with Image.open(src) as im:
+            im.convert("RGB").save(dest, format="PNG")
         rels.append(str(dest.relative_to(root)).replace("\\", "/"))
     return rels
 
@@ -84,7 +85,7 @@ def ensure_previews(doc_id: str) -> list[str]:
     out_dir = paths["previews"] / doc_id
     root = paths["root"]
     if out_dir.is_dir():
-        pages = sorted(out_dir.glob("page_*.png"))
+        pages = sorted(out_dir.glob("page_*.png"), key=lambda p: int(p.stem.split("_")[-1]))
         if pages:
             return [str(p.relative_to(root)).replace("\\", "/") for p in pages]
     return render_previews(src, out_dir)

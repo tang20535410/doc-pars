@@ -32,8 +32,8 @@ if ($listening) {
 
 $Python = $env:DOCPARS_PYTHON
 if (-not $Python) {
-    $py312 = 'F:\Users\Administrator\AppData\Local\Programs\Python\Python312\python.exe'
-    if (Test-Path $py312) { $Python = $py312 }
+    $venvPython = Join-Path $ProjectRoot ".venv\Scripts\python.exe"
+    if (Test-Path $venvPython) { $Python = $venvPython }
 }
 if (-not $Python) {
     $Python = (Get-Command python -ErrorAction SilentlyContinue).Source

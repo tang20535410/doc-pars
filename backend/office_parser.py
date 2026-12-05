@@ -125,8 +125,8 @@ def _handle_docx_image(part, img_dir: Path, idx: int, *, deseal: bool, ocr: bool
     if seal_hit:
         block.flags.append("seal_removed_needs_human_check")
 
-    did_ocr = False
-    if ocr and part.blob and len(part.blob) >= IMG_OCR_MIN_BYTES:
+    did_ocr = bool(ocr and part.blob and len(part.blob) >= IMG_OCR_MIN_BYTES)
+    if did_ocr:
         try:
             from mineru_client import parse_file
             from udm import build_udm_from_mineru
@@ -136,7 +136,6 @@ def _handle_docx_image(part, img_dir: Path, idx: int, *, deseal: bool, ocr: bool
                 sub = build_udm_from_mineru(res.extract_dir, doc_id=doc_id, name=f"img{idx}", source_type="image")
                 ocr_text = _extract_text_only(sub)
                 block.meta["ocr_engine"] = "mineru-vlm"
-                did_ocr = True
                 if ocr_text:
                     block.text = ocr_text
                 else:
@@ -209,6 +208,8 @@ def parse_xlsx(path: Path, *, doc_id: str) -> UDM:
 
 
 def _xlsx_sheet_html(ws) -> str:
+    if ws.max_row * ws.max_column > 1000000:
+        raise ValueError("工作表范围超过 100 万单元格限制")
     if ws.max_row == 0 or ws.max_column == 0:
         return "<table></table>"
     # 合并单元格：记录范围，仅顶左保留值

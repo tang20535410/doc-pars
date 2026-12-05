@@ -11,7 +11,8 @@
 
 from __future__ import annotations
 
-import io
+import tempfile
+import stat
 import time
 import zipfile
 from dataclasses import dataclass, field
@@ -119,10 +120,16 @@ def poll_batch(batch_id: str, *, timeout: int = 600, interval: int = 4) -> Parse
 
 def _safe_zip_extract(zf: zipfile.ZipFile, dest_dir: Path) -> None:
     root = dest_dir.resolve()
-    for member in zf.namelist():
-        target = (root / member).resolve()
-        if not str(target).startswith(str(root)):
-            raise MineruError(f"zip 路径非法: {member}")
+    members = zf.infolist()
+    if len(members) > 20000 or sum(m.file_size for m in members) > 1024**3:
+        raise MineruError("ZIP 解压容量或文件数量超过限制")
+    for member in members:
+        name = member.filename.replace("\\", "/")
+        target = (root / name).resolve()
+        if (name.startswith("/") or ":" in name or ".." in name.split("/")
+                or not target.is_relative_to(root)
+                or stat.S_ISLNK(member.external_attr >> 16)):
+            raise MineruError(f"zip 路径非法: {member.filename}")
     zf.extractall(dest_dir)
 
 
@@ -143,17 +150,20 @@ def download_and_extract(
     session.proxies = {}
     for attempt in range(1, retries + 1):
         try:
-            buf = io.BytesIO()
-            with session.get(
+            with tempfile.TemporaryFile() as buf, session.get(
                 zip_url, timeout=(30, 600), stream=True, headers=headers
             ) as resp:
                 resp.raise_for_status()
+                total = 0
                 for chunk in resp.iter_content(chunk_size=1 << 16):
                     if chunk:
+                        total += len(chunk)
+                        if total > 512 * 1024**2:
+                            raise MineruError('ZIP 下载超过 512 MiB 限制')
                         buf.write(chunk)
-            buf.seek(0)
-            with zipfile.ZipFile(buf) as zf:
-                _safe_zip_extract(zf, dest_dir)
+                buf.seek(0)
+                with zipfile.ZipFile(buf) as zf:
+                    _safe_zip_extract(zf, dest_dir)
             return dest_dir
         except (requests.exceptions.RequestException, zipfile.BadZipFile) as err:
             last_err = err

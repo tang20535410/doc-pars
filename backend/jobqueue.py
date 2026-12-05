@@ -16,6 +16,7 @@ from doc_cleanup import BUSY_STATUSES
 _Q: "queue.Queue[str]" = queue.Queue()
 _STARTED = False
 _LOCK = threading.Lock()
+_ENQUEUE_LOCK = threading.Lock()
 
 _SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(_SCRIPTS))
@@ -44,29 +45,31 @@ def _assert_can_enqueue(doc_id: str, job_type: str) -> dict:
 
 
 def enqueue_parse(doc_id: str, *, deseal: bool = True) -> str:
-    _assert_can_enqueue(doc_id, "parse")
-    job_id = storage.create_job(doc_id, "parse", {"deseal": deseal})
-    storage.set_status(doc_id, "queued", repaired=False, remove_keys=("error", "trace", "repair_error"))
-    _Q.put(job_id)
-    return job_id
+    with _ENQUEUE_LOCK:
+        _assert_can_enqueue(doc_id, "parse")
+        job_id = storage.create_job(doc_id, "parse", {"deseal": deseal})
+        storage.set_status(doc_id, "queued", repaired=False, remove_keys=("error", "trace", "repair_error"))
+        _Q.put(job_id)
+        return job_id
 
 
 def enqueue_repair(doc_id: str, *, scripts: list[str] | None = None) -> str:
-    record = _assert_can_enqueue(doc_id, "repair")
-    if not record.get("udm_path"):
-        raise ValueError("文档尚未解析，无法修复")
-    prior_status = record.get("status", "review_pending")
-    job_id = storage.create_job(
-        doc_id, "repair", {"scripts": scripts, "prior_status": prior_status},
-    )
-    storage.set_status(
-        doc_id, "reviewing",
-        repaired=False,
-        repair_error=None,
-        remove_keys=("error", "trace"),
-    )
-    _Q.put(job_id)
-    return job_id
+    with _ENQUEUE_LOCK:
+        record = _assert_can_enqueue(doc_id, "repair")
+        if not record.get("udm_path"):
+            raise ValueError("文档尚未解析，无法修复")
+        prior_status = record.get("status", "review_pending")
+        job_id = storage.create_job(
+            doc_id, "repair", {"scripts": scripts, "prior_status": prior_status},
+        )
+        storage.set_status(
+            doc_id, "reviewing",
+            repaired=False,
+            repair_error=None,
+            remove_keys=("error", "trace"),
+        )
+        _Q.put(job_id)
+        return job_id
 
 
 def _run_parse(doc_id: str, params: dict) -> None:

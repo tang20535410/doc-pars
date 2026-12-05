@@ -52,12 +52,12 @@ def _page_vlm_image(udm: UDM, page, root: Path) -> Path | None:
     deseal = udm.meta.get("deseal_pages") or []
     idx = page.page_no - 1
     if 0 <= idx < len(deseal):
-        p = root / deseal[idx]
-        if p.exists():
+        p = (root / deseal[idx]).resolve()
+        if p.is_relative_to(root.resolve()) and p.is_file():
             return p
     if page.preview_image:
-        p = root / page.preview_image
-        if p.exists():
+        p = (root / page.preview_image).resolve()
+        if p.is_relative_to(root.resolve()) and p.is_file():
             return p
     return None
 
@@ -104,17 +104,21 @@ def process(udm: UDM, *, max_tables: int = MAX_TABLES, targets: set | None = Non
     """
     root = ensure_storage()["root"]
     done = 0
+    attempts = 0
     for page in udm.pages:
         img_path = _page_vlm_image(udm, page, root)
         if img_path is None:
             continue  # 无源图（如 office 原生表）跳过
         for b in page.blocks:
-            if done >= max_tables:
+            if attempts >= max_tables:
                 break
             if b.type != "table" or not b.html:
                 continue
             if not _needs_reread(b, targets):
                 continue
+            if 'ai_corrected_needs_review' in b.flags:
+                continue
+            attempts += 1
             anchor = _anchor_html(b)
             # 报价类表（含 商品编码 + 单价/总价）走结构化重读（JSON行+校验+旋转+算术自洽），
             # 远比自由 HTML 重读可靠（避免多行挤一格/丢行）。

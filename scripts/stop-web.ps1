@@ -14,7 +14,12 @@ if (-not $listening.Count) {
 $pids = $listening | Select-Object -ExpandProperty OwningProcess -Unique
 foreach ($procId in $pids) {
     try {
-        Stop-Process -Id $procId -Force -ErrorAction Stop
+        $proc = Get-CimInstance Win32_Process -Filter "ProcessId = $procId"
+        if (-not $proc.CommandLine -or $proc.CommandLine -notmatch "\buvicorn\b" -or $proc.CommandLine -notmatch "app:app") {
+            Write-Host "Refusing to stop unrelated listener PID $procId"
+            exit 1
+        }
+        Stop-Process -Id $procId -ErrorAction Stop
         Write-Host "Stopped web service (PID $procId, port $Port)"
     }
     catch {

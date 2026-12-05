@@ -20,7 +20,10 @@ from udm import UDM  # noqa: E402
 
 def main() -> int:
     updated = 0
+    from doc_cleanup import is_document_busy
     for rec in storage.list_all():
+        if is_document_busy(rec["doc_id"], rec):
+            continue
         udm_path = rec.get("udm_path")
         if not udm_path or not Path(udm_path).exists():
             continue

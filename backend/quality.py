@@ -59,14 +59,14 @@ def _table_flags(html: str) -> list[str]:
 
 def check(udm: UDM, *, garbled_thresh: float = 0.25) -> UDM:
     """就地为 UDM 各块写入 flags，并在文档级汇总。返回同一对象。"""
-    doc_flags: set[str] = set()
+    doc_flags: set[str] = {f for f in udm.flags if f == 'seal_removed_needs_human_check'}
     suspect_count = 0
 
     for page in udm.pages:
         for block in page.blocks:
             block.flags = [f for f in block.flags if f not in {
                 "garbled", "empty_block", "table_body_missing",
-                "table_too_few_rows", "table_col_inconsistent",
+                "table_too_few_rows", "table_col_inconsistent", "table_has_image_cell",
             }]  # 幂等：重算前清旧标
             if block.type == "table":
                 tflags = _table_flags(block.html)
@@ -87,6 +87,7 @@ def check(udm: UDM, *, garbled_thresh: float = 0.25) -> UDM:
                         suspect_count += 1
                         doc_flags.add("garbled")
 
+    doc_flags.update(f for p in udm.pages for b in p.blocks for f in b.flags)
     udm.flags = sorted(doc_flags)
     udm.meta["suspect_blocks"] = suspect_count
     udm.provenance.append({"stage": "quality_check", "script": "s8_quality", "suspects": suspect_count})

@@ -58,7 +58,8 @@ def process(udm: UDM, *, garbled_thresh: float = 0.25) -> UDM:
             else:
                 if "garbled" not in block.flags:
                     block.flags.append("garbled")
-                block.flags.append("garbled_unfixed")
+                if "garbled_unfixed" not in block.flags:
+                    block.flags.append("garbled_unfixed")
                 flagged += 1
     udm.provenance.append({
         "stage": "repair", "script": "s2_text_garbled",

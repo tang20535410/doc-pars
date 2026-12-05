@@ -37,16 +37,16 @@ def _chat(base_url: str, api_key: str, model: str, messages: list, *, timeout: i
             timeout=timeout,
         )
     except requests.RequestException as err:
-        raise LLMError(f"网络错误: {err}") from err
+        raise LLMError("模型服务网络请求失败") from err
     if resp.status_code >= 400:
-        raise LLMError(f"HTTP {resp.status_code}: {resp.text[:300]}")
+        raise LLMError(f"模型服务 HTTP {resp.status_code}")
     try:
         data = resp.json()
         global LAST_USAGE
         LAST_USAGE = {"model": model, **(data.get("usage") or {})}
         return data["choices"][0]["message"]["content"] or ""
-    except (KeyError, IndexError, ValueError) as err:
-        raise LLMError(f"响应解析失败: {err}; body={resp.text[:300]}") from err
+    except (KeyError, IndexError, ValueError, TypeError) as err:
+        raise LLMError("模型服务响应格式异常") from err
 
 
 def deepseek_chat(

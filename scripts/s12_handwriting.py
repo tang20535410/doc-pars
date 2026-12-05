@@ -30,19 +30,23 @@ _PROMPT = (
 )
 
 
-def process(udm: UDM, *, only_pages: set[int] | None = None) -> int:
+def process(udm: UDM, *, only_pages: set[int] | None = None, max_pages: int = 20) -> int:
     root = ensure_storage()["root"]
     done = 0
+    attempts = 0
     for page in udm.pages:
+        if attempts >= max_pages:
+            break
         if only_pages and page.page_no not in only_pages:
             continue
         if not page.preview_image:
             continue
         if any(b.meta.get("s12_handwriting") for b in page.blocks):
             continue  # 已补全过
-        img = root / page.preview_image
-        if not img.exists():
+        img = (root / page.preview_image).resolve()
+        if not img.is_relative_to(root.resolve()) or not img.is_file():
             continue
+        attempts += 1
         try:
             out = qwen_vl_chat(_PROMPT, img, system=_SYS, temperature=0).strip()
         except LLMError as e:
