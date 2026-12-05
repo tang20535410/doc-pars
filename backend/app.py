@@ -89,39 +89,35 @@ def index() -> FileResponse:
     return FileResponse(str(idx))
 
 
-async def _read_upload_limited(file: UploadFile) -> bytes:
-    chunks: list[bytes] = []
-    total = 0
-    while True:
-        chunk = await file.read(1 << 20)
-        if not chunk:
-            break
-        total += len(chunk)
-        if total > MAX_UPLOAD:
-            raise HTTPException(
-                413,
-                f"文件超过上限 {MAX_UPLOAD // (1024 * 1024)} MB",
-            )
-        chunks.append(chunk)
-    return b"".join(chunks)
-
-
 async def _store_upload(file: UploadFile) -> dict:
     name = file.filename or "unnamed"
     ext = Path(name).suffix.lower()
     if ext not in ALLOWED_EXTS:
         raise HTTPException(400, f"不支持的格式 {ext}，允许: {ALLOWED_EXT_HINT}")
-    content = await _read_upload_limited(file)
     doc_id = uuid.uuid4().hex[:12]
     dest = PATHS["uploads"] / f"{doc_id}{ext}"
-    dest.write_bytes(content)
-    return storage.upsert(doc_id, {
-        "name": name,
-        "source_path": str(dest),
-        "source_type": source_type_of(dest),
-        "status": "uploaded",
-        "size": len(content),
-    })
+    total = 0
+    try:
+        with dest.open("xb") as out:
+            while chunk := await file.read(1 << 20):
+                total += len(chunk)
+                if total > MAX_UPLOAD:
+                    raise HTTPException(413, f"文件超过上限 {MAX_UPLOAD // (1024 * 1024)} MB")
+                out.write(chunk)
+        if not total:
+            raise HTTPException(400, "不允许上传空文件")
+        return storage.upsert(doc_id, {
+            "name": name, "source_path": str(dest),
+            "source_type": source_type_of(dest),
+            "status": "uploaded", "size": total,
+        })
+    except FileExistsError:
+        raise HTTPException(409, "文件 ID 冲突，请重试")
+    except BaseException:
+        dest.unlink(missing_ok=True)
+        raise
+    finally:
+        await file.close()
 
 
 def _job_http(err: Exception) -> HTTPException:
