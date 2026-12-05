@@ -44,8 +44,13 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="文档解析模块", version="0.3.0", lifespan=lifespan)
-app.mount("/storage/previews", StaticFiles(directory=str(PATHS["previews"])), name="storage_previews")
-app.mount("/storage/processed", StaticFiles(directory=str(PATHS["processed"])), name="storage_processed")
+@app.get("/storage/{category}/{rel:path}", dependencies=API_DEPS)
+def protected_storage(category: str, rel: str) -> FileResponse:
+    if category not in {"previews", "processed"}:
+        raise HTTPException(403, "禁止访问该路径")
+    path = resolve_asset_path(f"{category}/{rel}")
+    return FileResponse(str(path), headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
+
 if FRONTEND_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
 
@@ -442,7 +447,7 @@ def export(doc_id: str, force: bool = Query(False)) -> dict:
     safe_stem = Path(record["name"]).stem[:120] or doc_id
     md_path = base / f"{safe_stem}.md"
     json_path = base / f"{safe_stem}.udm.json"
-    md_path.write_text(udm.markdown, encoding="utf-8")
+    md_path.write_text(udm.meta.get("markdown_repaired", udm.markdown), encoding="utf-8")
     udm.save(json_path)
     return {
         "markdown": str(md_path),
