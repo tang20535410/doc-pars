@@ -7,6 +7,8 @@ MVP 仅落地 PDF/图片通道的 MinerU → UDM 构建。
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -51,7 +53,17 @@ class UDM:
         return json.dumps(asdict(self), ensure_ascii=False, indent=2)
 
     def save(self, path: Path) -> None:
-        path.write_text(self.to_json(), encoding="utf-8")
+        temp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as tmp:
+                temp_path = Path(tmp.name)
+                tmp.write(self.to_json())
+                tmp.flush()
+                os.fsync(tmp.fileno())
+            os.replace(temp_path, path)
+        finally:
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
 
     @classmethod
     def load(cls, path: Path) -> "UDM":
