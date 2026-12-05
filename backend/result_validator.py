@@ -110,8 +110,8 @@ def _check_quote_table(block_id: str, page_no: int, html: str) -> list[CheckItem
         product_rows += 1
 
         q_col = col_idx.get("数量")
-        u_col = col_idx.get("单价(¥)") or col_idx.get("单价")
-        t_col = col_idx.get("总价(¥)") or col_idx.get("总价")
+        u_col = col_idx.get("单价(¥)", col_idx.get("单价"))
+        t_col = col_idx.get("总价(¥)", col_idx.get("总价"))
         if q_col is None or u_col is None or t_col is None:
             continue
         q, u, t = _num(row[q_col]), _num(row[u_col]), _num(row[t_col])
@@ -205,8 +205,8 @@ def validate(udm: UDM) -> ValidationReport:
         1 for p in udm.pages for b in p.blocks if "ai_corrected_needs_review" in b.flags
     )
     if pending_ai:
-        report.info.append(CheckItem(
-            "info", "ai_blocks_pending",
+        report.errors.append(CheckItem(
+            "error", "ai_blocks_pending",
             f"仍有 {pending_ai} 个 AI 块待审核",
         ))
 
