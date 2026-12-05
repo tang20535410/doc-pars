@@ -51,7 +51,7 @@ def _parse_json(text: str) -> list[dict]:
     if m:
         text = m.group(0)
     data = json.loads(text)
-    return data if isinstance(data, list) else []
+    return data if isinstance(data, list) and all(isinstance(row, dict) for row in data) else []
 
 
 def _num(v) -> float | None:
@@ -148,12 +148,12 @@ def _variants(img_path: Path):
     im = cv2.imread(str(img_path))
     if im is None:
         return
-    tmpdir = Path(tempfile.gettempdir())
-    for tag, code in _ROT[1:]:
-        rot = cv2.rotate(im, code)
-        out = tmpdir / f"s10rot_{tag}_{img_path.stem}.png"
-        cv2.imwrite(str(out), rot)
-        yield tag, out
+    with tempfile.TemporaryDirectory(prefix='docpars-s10-') as temp:
+        for tag, code in _ROT[1:]:
+            rot = cv2.rotate(im, code)
+            out = Path(temp) / f'{tag}.png'
+            if cv2.imwrite(str(out), rot):
+                yield tag, out
 
 
 def reread(udm: UDM, targets: set[str], *, min_products: int = 3, retries: int = 2) -> int:
@@ -162,8 +162,8 @@ def reread(udm: UDM, targets: set[str], *, min_products: int = 3, retries: int =
     for page in udm.pages:
         if not page.preview_image:
             continue
-        img = root / page.preview_image
-        if not img.exists():
+        img = (root / page.preview_image).resolve()
+        if not img.is_relative_to(root.resolve()) or not img.is_file():
             continue
         for b in page.blocks:
             if b.id not in targets or b.type != "table":
