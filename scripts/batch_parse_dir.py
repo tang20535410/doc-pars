@@ -35,6 +35,8 @@ EXTS = {
 def _register_file(src: Path, paths) -> str:
     doc_id = uuid.uuid4().hex[:12]
     dest = paths["uploads"] / f"{doc_id}{src.suffix.lower()}"
+    if not 0 < src.stat().st_size <= config.max_upload_bytes():
+        raise ValueError(f"文件为空或超过上传上限: {src.name}")
     shutil.copyfile(src, dest)
     storage.upsert(doc_id, {
         "name": src.name,
@@ -84,7 +86,7 @@ def main() -> int:
     }
     files = [
         p for p in sorted(args.directory.iterdir())
-        if p.suffix.lower() in EXTS and (args.force or p.name not in done)
+        if p.is_file() and p.suffix.lower() in EXTS and (args.force or p.name not in done)
     ]
     print(
         f"待解析 {len(files)} 个（跳过已解析 {len(done)} 个），workers={workers}",
@@ -92,11 +94,16 @@ def main() -> int:
     )
 
     tasks: list[tuple[str, str]] = []
+    registration_failures = 0
     for src in files:
-        doc_id = _register_file(src, paths)
-        tasks.append((doc_id, src.name))
+        try:
+            doc_id = _register_file(src, paths)
+            tasks.append((doc_id, src.name))
+        except (OSError, ValueError) as err:
+            registration_failures += 1
+            print(f"FAIL {src.name}: {err}", flush=True)
 
-    ok = fail = 0
+    ok, fail = 0, registration_failures
     if workers == 1:
         for doc_id, name in tasks:
             success, _, msg = _parse_one(doc_id, name, deseal=deseal)
