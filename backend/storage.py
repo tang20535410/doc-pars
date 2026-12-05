@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
 import sqlite3
 import threading
 import uuid
@@ -24,12 +25,17 @@ def _db_path() -> Path:
     return ensure_storage()["root"] / "docpars.db"
 
 
-def _conn() -> sqlite3.Connection:
+@contextmanager
+def _conn():
     conn = sqlite3.connect(_db_path(), timeout=30, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=30000")
-    return conn
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
 
 def now_iso() -> str:
@@ -87,6 +93,7 @@ def _migrate_from_json() -> None:
 def upsert(doc_id: str, record: dict[str, Any], *, remove_keys: tuple[str, ...] | None = None) -> dict:
     init_db()
     with _LOCK, _conn() as c:
+        c.execute("BEGIN IMMEDIATE")
         row = c.execute("SELECT data FROM documents WHERE doc_id=?", (doc_id,)).fetchone()
         existing = json.loads(row["data"]) if row else {}
         if remove_keys:
