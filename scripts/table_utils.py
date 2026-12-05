@@ -69,8 +69,12 @@ class _TableParser(HTMLParser):
 def _to_int(v, default: int) -> int:
     try:
         n = int(str(v).strip())
+        if n > 1000:
+            raise ValueError('表格合并跨度超过限制')
         return n if n > 0 else default
     except (TypeError, ValueError):
+        if str(v).strip().isdigit() and len(str(v).strip()) > 3:
+            raise ValueError('表格合并跨度超过限制')
         return default
 
 
@@ -183,6 +187,8 @@ def _build_matrix(rows: list[list[RawCell]]) -> list[list[str]]:
         grid.append(result)
 
     ncols = max((max(r.keys()) + 1 if r else 0) for r in grid) if grid else 0
+    if len(grid) * ncols > 1000000:
+        raise ValueError("表格展开超过 100 万单元格限制")
     return [[r.get(c, "") for c in range(ncols)] for r in grid]
 
 
@@ -229,6 +235,8 @@ def origin_matrix(html: str) -> list[list[str]]:
             break
         grid.append(result)
     ncols = max((max(r.keys()) + 1 if r else 0) for r in grid) if grid else 0
+    if len(grid) * ncols > 1000000:
+        raise ValueError("表格展开超过 100 万单元格限制")
     return [[r.get(c, "") for c in range(ncols)] for r in grid]
 
 
