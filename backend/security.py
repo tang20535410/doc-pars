@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import os
+import hmac
 from pathlib import Path
 
 from fastapi import HTTPException, Request
@@ -32,7 +32,7 @@ def resolve_asset_path(rel: str) -> Path:
         raise HTTPException(403, "禁止访问该路径")
     root = ensure_storage()["root"]
     target = (root / clean).resolve()
-    if not str(target).startswith(str(root.resolve())):
+    if not target.is_relative_to(root.resolve() / clean.split('/')[0]):
         raise HTTPException(400, "非法路径")
     if not target.is_file():
         raise HTTPException(404, "文件不存在")
@@ -50,7 +50,7 @@ def verify_api_token(request: Request) -> None:
         got = got or auth[7:].strip()
     if not got:
         got = request.query_params.get("token") or ""
-    if got != expected:
+    if not hmac.compare_digest(got.encode('utf-8'), expected.encode('utf-8')):
         raise HTTPException(401, "未授权：缺少或错误的 API Token")
 
 
